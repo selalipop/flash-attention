@@ -199,11 +199,11 @@ class BlackwellFusedMultiHeadAttentionForward:
         assert aux_data.scalars is None, (
             "SM100 forward with head_dim=256 does not support aux_scalars"
         )
-        assert not self.is_local, (
-            "SM100 forward with head_dim=256 does not support local attention yet"
-        )
-        assert window_size_left is None and window_size_right is None, (
-            "SM100 forward with head_dim=256 does not support runtime window_size overrides"
+        assert (
+            window_size_left is None and window_size_right is None
+        ) or self.use_semantic_trip_range, (
+            "SM100 forward with head_dim=256 only accepts window_size overrides "
+            "when compiled with is_causal or is_local"
         )
         assert descale_tensors is None, (
             "SM100 forward with head_dim=256 does not support descale_tensors"

@@ -47,17 +47,13 @@ class BlackwellFusedMultiHeadAttentionBackwardDQKernel:
         self.acc_dtype = acc_dtype
         self.mma_tiler = mma_tiler
         self.is_causal = is_causal
-        self.window_size_left = window_size_left
-        # Keep original behavior (known-good in this repo)
+        # Negative window values are legal bounds (tighter than the diagonal);
+        # only None means "unbounded side".
         window_size_left = (
-            None
-            if (window_size_left is None or window_size_left < 0)
-            else cutlass.Int32(window_size_left)
+            None if window_size_left is None else cutlass.Int32(window_size_left)
         )
         window_size_right = (
-            None
-            if (window_size_right is None or window_size_right < 0)
-            else cutlass.Int32(window_size_right)
+            None if window_size_right is None else cutlass.Int32(window_size_right)
         )
         self.window_size_left = None if self.is_causal else window_size_left
         self.window_size_right = cutlass.Int32(0) if self.is_causal else window_size_right
@@ -1903,9 +1899,13 @@ class BlackwellFusedMultiHeadAttentionBackwardDQKernel:
 
                         # Si, dPi -> dSi
                         if cutlass.const_expr(self.use_semantic_trip_range):
+                            # The last K tile may be a residual tile (seqlen_k not a
+                            # multiple of tile_n), which needs OOB masking even when
+                            # it lies outside the causal/local boundary regions.
                             need_apply_mask = (
                                 step >= n_block_min_causal_local_mask
                                 or step < n_block_min_before_local_mask
+                                or step == end_count - 1
                             )
                         else:
                             need_apply_mask = step == end_count - 1

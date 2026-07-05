@@ -57,7 +57,9 @@ class BlackwellFusedMultiHeadAttentionBackward:
         assert head_dim == 256 and head_dim_v == 256, (
             "SM100 dedicated backward kernel only supports (head_dim, head_dim_v) = (256, 256)"
         )
-        assert not is_local, "SM100 backward with head_dim=256 does not support local attention"
+        assert not is_local or window_size_left is not None or window_size_right is not None, (
+            "SM100 backward with head_dim=256 requires constructor window sizes when is_local"
+        )
         assert tile_m_dq == 128 and tile_n_dq == 128, (
             "SM100 dedicated backward kernel only supports tile_m_dq=128 and tile_n_dq=128"
         )
@@ -80,12 +82,10 @@ class BlackwellFusedMultiHeadAttentionBackward:
 
         self.acc_dtype = cutlass.Float32
         self.is_causal = is_causal
-        self.window_size_left = (
-            None if (window_size_left is None or window_size_left < 0) else window_size_left
-        )
-        self.window_size_right = (
-            None if (window_size_right is None or window_size_right < 0) else window_size_right
-        )
+        # Negative window values are legal bounds (tighter than the diagonal);
+        # only None means "unbounded side", so pass values through verbatim.
+        self.window_size_left = window_size_left
+        self.window_size_right = window_size_right
         self.tile_m_dq = tile_m_dq
         self.tile_n_dq = tile_n_dq
         self.tile_m_dkdv = tile_m_dkdv
@@ -128,8 +128,8 @@ class BlackwellFusedMultiHeadAttentionBackward:
         cumulative_s_k: cute.Tensor | None,
         seqused_q: cute.Tensor | None = None,
         seqused_k: cute.Tensor | None = None,
-        window_size_left: Int32 | None = None,
-        window_size_right: Int32 | None = None,
+        window_size_left: Int32 | int | None = None,
+        window_size_right: Int32 | int | None = None,
         dQ_semaphore: cute.Tensor | None = None,
         dK_semaphore: cute.Tensor | None = None,
         dV_semaphore: cute.Tensor | None = None,
@@ -141,9 +141,10 @@ class BlackwellFusedMultiHeadAttentionBackward:
         assert seqused_q is None and seqused_k is None, (
             "SM100 backward with head_dim=256 does not support seqused_q/seqused_k"
         )
-        assert window_size_left is None and window_size_right is None, (
-            "SM100 backward with head_dim=256 uses constructor-provided window sizes"
-        )
+        # Window sizes are compile-time constants baked into the dq/dkdv sub-kernels
+        # at construction; the runtime values passed here are intentionally unused.
+        # The interface's compile key includes the actual window values for this
+        # kernel, so cached callables are only reused with matching windows.
         assert dQ_semaphore is None and dK_semaphore is None and dV_semaphore is None, (
             "SM100 backward with head_dim=256 does not use semaphores"
         )

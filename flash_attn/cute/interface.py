@@ -1690,8 +1690,10 @@ def _flash_attn_bwd(
             head_dim_v,
             qhead_per_kvhead,
             causal,
-            window_size_left is not None,
-            window_size_right is not None,
+            # The dedicated hd256 kernel bakes window sizes in at compile time,
+            # so the cache must key on their values, not just their presence.
+            window_size_left if use_dedicated_hd256_kernel else (window_size_left is not None),
+            window_size_right if use_dedicated_hd256_kernel else (window_size_right is not None),
             m_block_size,
             n_block_size,
             num_threads,
@@ -1734,8 +1736,10 @@ def _flash_attn_bwd(
             head_dim_v,
             qhead_per_kvhead,
             causal,
-            window_size_left is not None,
-            window_size_right is not None,
+            # The dedicated hd256 kernel bakes window sizes in at compile time,
+            # so the cache must key on their values, not just their presence.
+            window_size_left if use_dedicated_hd256_kernel else (window_size_left is not None),
+            window_size_right if use_dedicated_hd256_kernel else (window_size_right is not None),
             m_block_size,
             n_block_size,
             num_threads,
@@ -1867,6 +1871,8 @@ def _flash_attn_bwd(
                     tile_n_dq=dq_tile_mn[1],
                     tile_m_dkdv=dkdv_tile_mn[0],
                     tile_n_dkdv=dkdv_tile_mn[1],
+                    window_size_left=window_size_left,
+                    window_size_right=window_size_right,
                 )
             else:
                 fa_bwd_obj = FlashAttentionBackwardSm100(

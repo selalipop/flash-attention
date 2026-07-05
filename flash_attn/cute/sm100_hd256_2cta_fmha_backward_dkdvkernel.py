@@ -144,11 +144,14 @@ class BlackwellFusedMultiHeadAttentionBackwardDKDVKernel:
         )
         self.cluster_shape_mn = (2, 1)
         self.is_causal = is_causal
-        self.window_size_left: int = -1 if window_size_left is None else window_size_left
-        self.window_size_right: int = -1 if window_size_right is None else window_size_right
-        self.has_sliding_window = False
-        if self.window_size_left > 0 or self.window_size_right > 0:
-            self.has_sliding_window = True
+        # None means "unbounded side"; negative window values are legal bounds
+        # (tighter than the diagonal), so track presence with explicit flags
+        # instead of a -1 sentinel.
+        self.has_window_left = window_size_left is not None
+        self.has_window_right = window_size_right is not None
+        self.window_size_left: int = 0 if window_size_left is None else window_size_left
+        self.window_size_right: int = 0 if window_size_right is None else window_size_right
+        self.has_sliding_window = self.has_window_left or self.has_window_right
         if self.is_causal:
             self.window_size_right = 0
 
@@ -1718,7 +1721,9 @@ class BlackwellFusedMultiHeadAttentionBackwardDKDVKernel:
         """Get Q tiles range."""
         Q_block_max = cute.ceil_div(seq_Q, self.tile_shape_Q)
         Q_block_min = cutlass.Int32(0)
-        if cutlass.const_expr(self.has_sliding_window):
+        # An unbounded window side (has_window_* False) must not clamp the
+        # Q-block range.
+        if cutlass.const_expr(self.has_window_left):
             # For 2cta, use the last K block in the cluster so both CTAs get the same Q_block_max
             blk_coord_k_for_max = (blk_coord_k // 2) * 2 + 1
             Q_block_max_tmp = cute.ceil_div(
@@ -1729,7 +1734,7 @@ class BlackwellFusedMultiHeadAttentionBackwardDKDVKernel:
                 self.tile_shape_Q,
             )
             Q_block_max = min(Q_block_max, Q_block_max_tmp)
-        if cutlass.const_expr(self.is_causal or self.has_sliding_window):
+        if cutlass.const_expr(self.is_causal or self.has_window_right):
             # For 2cta, use the first K block in the cluster so both CTAs get the same Q_block_min.
             # This ensures both CTAs in a cluster run the same number of pipeline iterations,
             # avoiding hang from mismatched producer_commit / consumer_wait counts.
@@ -2596,10 +2601,18 @@ class BlackwellFusedMultiHeadAttentionBackwardDKDVKernel:
                         cute.get(c_transpose, mode=[0]) + blk_coord_k * self.tile_shape_K,
                     )
                     if cutlass.const_expr(self.has_sliding_window):
-                        if cutlass.const_expr(self.window_size_left < 0):
+                        # An unbounded window side (has_window_* False) applies no
+                        # bound in that direction.
+                        if cutlass.const_expr(not self.has_window_left):
                             tTR_rST[i] = (
                                 -cutlass.Float32.inf
                                 if pos[1] > pos[0] + K - Q + self.window_size_right
+                                else tTR_rST[i]
+                            )
+                        elif cutlass.const_expr(not self.has_window_right):
+                            tTR_rST[i] = (
+                                -cutlass.Float32.inf
+                                if pos[1] < pos[0] + K - Q - self.window_size_left
                                 else tTR_rST[i]
                             )
                         else:
